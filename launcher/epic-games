@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Epic Games Launcher (official Linux AppImage beta) on NixOS via steam-run + missing libs.
+# Uses the newest ~/Downloads/EpicGamesLauncher-*.AppImage, extracted once per version.
+img=$(ls -t "$HOME"/Downloads/EpicGamesLauncher-x86_64-*.AppImage 2>/dev/null | head -1)
+[ -n "$img" ] || { notify-send "Epic Games" "No EpicGamesLauncher AppImage in ~/Downloads"; exit 1; }
+r="$HOME/.cache/appimage-run/$(sha256sum "$img" | cut -d' ' -f1)"
+[ -x "$r/AppRun" ] || appimage-run -x "$r" "$img" >/dev/null
+L=$(nix-build '<nixpkgs>' -A libgpg-error.out -A libgcrypt.out -A e2fsprogs.out -A gmp.out --no-out-link 2>/dev/null | sed 's|$|/lib|' | paste -sd:)
+# steam-run with the host /tmp: EAC unpacks its setup in /tmp and runs it via systemd-run
+# outside the sandbox, so a private /tmp fails with "service installation failed with 203".
+SR=$(nix-build -E 'with import <nixpkgs> { config.allowUnfree = true; }; (steam.override { privateTmp = false; }).run' --no-out-link 2>/dev/null)/bin/steam-run
+[ -x "$SR" ] || SR=steam-run
+LD_LIBRARY_PATH="$L${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" exec "$SR" "$r/AppRun" "$@"

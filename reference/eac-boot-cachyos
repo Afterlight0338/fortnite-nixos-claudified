@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# REFERENCE ONLY: the CachyOS-side eac-boot from one machine (ESP at /efi, entry cachyos-eac.conf).
+# Reboot once into the Easy Anti-Cheat entry (cachyos-eac.sh). A normal reboot afterwards goes back to GRUB.
+# Sets BootNext (firmware -> CachyOS-signed systemd-boot) and systemd-boot's one-shot entry + timeout
+# variables directly (bootctl 262 refuses when GRUB started the running system).
+set -euo pipefail
+[ "$(id -u)" = 0 ] || exec sudo "$0" "$@"
+ESP=/efi
+SDGUID=4a67b082-0a4c-41cf-b6c7-440b29bb8c4f
+VARS=/sys/firmware/efi/efivars
+die() { echo "eac-boot: $*" >&2; exit 1; }
+
+setvar() {  # name value: UTF-16LE string + NUL, attributes NV|BS|RT
+    local f="$VARS/$1-$SDGUID" t
+    t=$(mktemp)
+    { printf '\x07\x00\x00\x00'; printf '%s' "$2" | iconv -t UTF-16LE; printf '\x00\x00'; } > "$t"
+    [ -e "$f" ] && chattr -i "$f" 2>/dev/null
+    dd if="$t" of="$f" bs=4096 status=none
+    rm -f "$t"
+    [ "$(tail -c +5 "$f" | iconv -f UTF-16LE | tr -d '\0')" = "$2" ]
+}
+delvar() { local f="$VARS/$1-$SDGUID"; [ -e "$f" ] || return 0; chattr -i "$f" 2>/dev/null; rm -f "$f"; }
+
+ls "$ESP/EFI/cachyos-eac/systemd-bootx64.efi" >/dev/null 2>&1 || die "ESP copy missing, rerun cachyos-eac.sh"
+[ -f "$ESP/loader/entries/cachyos-eac.conf" ] || die "EAC loader entry missing"
+k=$(sed -n 's/^linux *//p' "$ESP/loader/entries/cachyos-eac.conf")
+cmp -s /boot/vmlinuz-linux-cachyos-eac "$ESP$k" || die "ESP kernel is stale (EAC kernel updated?), rerun cachyos-eac.sh"
+num=$(efibootmgr | sed -nE 's/^Boot([0-9A-F]{4})\*? CachyOS EAC(\s.*)?$/\1/p' | head -n1)
+[ -n "$num" ] || die "firmware entry 'CachyOS EAC' missing"
+
+undo() { efibootmgr --quiet --delete-bootnext >/dev/null 2>&1 || true; delvar LoaderEntryOneShot; delvar LoaderConfigTimeoutOneShot; }
+setvar LoaderEntryOneShot cachyos-eac.conf || { undo; die "could not set the one-shot entry"; }
+setvar LoaderConfigTimeoutOneShot 0 || { undo; die "could not set the one-shot timeout"; }
+efibootmgr --quiet --bootnext "$num" || { undo; die "could not set BootNext"; }
+efibootmgr | grep -qx "BootNext: $num" || { undo; die "BootNext did not stick"; }
+echo "Rebooting into CachyOS (EAC)..."
+systemctl reboot || { undo; die "reboot did not start"; }

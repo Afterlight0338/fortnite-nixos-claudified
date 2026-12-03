@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Epic Games Launcher
+Comment=Epic Games Launcher (AppImage via steam-run)
+# epic-games must be on PATH (for example ~/.local/bin), or put its full path here
+Exec=epic-games %u
+Icon=epic-games-launcher
+Categories=Game;
+Terminal=false
+StartupWMClass=EpicGamesLauncher
+MimeType=x-scheme-handler/com.epicgames.launcher;
